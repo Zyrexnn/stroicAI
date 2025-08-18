@@ -1,456 +1,320 @@
 // File: pages/index.tsx
-
-import React, { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/router';
+import React, { useState, useRef, useEffect, FormEvent, ChangeEvent } from 'react';
 import styles from '../styles/Home.module.css';
 
 interface Message {
-  role: 'user' | 'ai';
+  role: 'user' | 'model';
   text?: string;
   image?: string;
-  id?: string;
-  time?: number;
 }
 
-interface ChatHistoryItem {
+interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
 }
 
-export default function Home() {
-  const router = useRouter();
+const Home = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [image, setImage] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [chatHistories, setChatHistories] = useState<ChatHistoryItem[]>([]);
+  const [image, setImage] = useState<string | null>(null);
+  const [cooldownTime, setCooldownTime] = useState(0);
+  const [longCooldownTime, setLongCooldownTime] = useState(0);
+  const [promptCount, setPromptCount] = useState(0);
+  const [chatHistory, setChatHistory] = useState<ChatSession[]>([]);
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [sidebarClosing, setSidebarClosing] = useState(false);
-  const [aiTyping, setAiTyping] = useState(false);
-  const [isCooldown, setIsCooldown] = useState(false);
-  const [commandCount, setCommandCount] = useState(0);
-  const [extendedCooldown, setExtendedCooldown] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
 
-  const chatWindowRef = useRef<HTMLDivElement | null>(null);
-  const imagePreviewUrl = useRef<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
-  /* ---------- Auth check on mount ---------- */
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const isLoggedIn = localStorage.getItem('isLoggedIn') === 'true';
-      if (!isLoggedIn) {
-        router.push('/login');
+    const savedHistory = localStorage.getItem('chatHistory');
+    if (savedHistory) {
+      const parsedHistory = JSON.parse(savedHistory);
+      setChatHistory(parsedHistory);
+      if (parsedHistory.length > 0) {
+        setMessages(parsedHistory[0].messages);
+        setCurrentChatId(parsedHistory[0].id);
       } else {
-        loadChatHistories();
+        newChat(true);
       }
+    } else {
+      newChat(true);
     }
-    return () => {
-      if (imagePreviewUrl.current) {
-        URL.revokeObjectURL(imagePreviewUrl.current);
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    const hasShownGuide = localStorage.getItem('hasShownGuide');
+    if (!hasShownGuide) {
+      setShowGuide(true);
+      localStorage.setItem('hasShownGuide', 'true');
+    }
   }, []);
 
-  /* ... (semua fungsi dan useEffect lainnya sama seperti sebelumnya) ... */
-  // Auto-scroll to bottom whenever messages change
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, aiTyping]);
+    localStorage.setItem('chatHistory', JSON.stringify(chatHistory));
+  }, [chatHistory]);
 
-  const scrollToBottom = () => {
-    if (chatWindowRef.current) {
-      setTimeout(() => {
-        chatWindowRef.current!.scrollTop = chatWindowRef.current!.scrollHeight;
-      }, 50);
-    }
-  };
+  const saveCurrentChat = () => {
+    if (messages.length === 0) return;
+    if (!currentChatId) return;
 
-  const loadChatHistories = () => {
-    try {
-      const saved = localStorage.getItem('allChatHistories');
-      if (saved) {
-        const parsed: ChatHistoryItem[] = JSON.parse(saved);
-        setChatHistories(parsed);
-        if (parsed.length > 0) {
-          const last = parsed[parsed.length - 1];
-          setMessages(last.messages || []);
-          setCurrentChatId(last.id);
-        } else {
-          const id = `chat-${Date.now()}`;
-          const newChat: ChatHistoryItem = { id, title: 'Obrolan Baru', messages: [] };
-          setChatHistories([newChat]);
-          setCurrentChatId(id);
-          localStorage.setItem('allChatHistories', JSON.stringify([newChat]));
-        }
-      } else {
-        const id = `chat-${Date.now()}`;
-        const newChat: ChatHistoryItem = { id, title: 'Obrolan Baru', messages: [] };
-        setChatHistories([newChat]);
-        setCurrentChatId(id);
-        localStorage.setItem('allChatHistories', JSON.stringify([newChat]));
-      }
-    } catch (err) {
-      console.error('Gagal load chat histories', err);
-    }
-  };
+    const chatTitle = messages[0]?.text?.substring(0, 30) || 'Obrolan Baru';
+    const existingChatIndex = chatHistory.findIndex(chat => chat.id === currentChatId);
 
-  const saveChatHistory = (updatedMessages: Message[], chatId: string) => {
-    try {
-      const chatTitle = updatedMessages[0]?.text?.substring(0, 30) || 'Obrolan Baru';
-      const updated = [...chatHistories];
-      const idx = updated.findIndex((c) => c.id === chatId);
-      if (idx >= 0) {
-        updated[idx] = { ...updated[idx], title: chatTitle, messages: updatedMessages };
-      } else {
-        updated.push({ id: chatId, title: chatTitle, messages: updatedMessages });
-      }
-      setChatHistories(updated);
-      localStorage.setItem('allChatHistories', JSON.stringify(updated));
-    } catch (err) {
-      console.error('Gagal save chat', err);
-    }
-  };
-
-  const startNewChat = () => {
-    const newChatId = `chat-${Date.now()}`;
-    const newChat: ChatHistoryItem = { id: newChatId, title: 'Obrolan Baru', messages: [] };
-    const updated = [...chatHistories, newChat];
-    setChatHistories(updated);
-    setMessages([]);
-    setCurrentChatId(newChatId);
-    localStorage.setItem('allChatHistories', JSON.stringify(updated));
-    setIsSidebarOpen(false);
-  };
-
-  const loadChat = (chatId: string) => {
-    const chat = chatHistories.find((c) => c.id === chatId);
-    if (chat) {
-      setMessages(chat.messages || []);
-      setCurrentChatId(chatId);
-      setIsSidebarOpen(false);
-    }
-  };
-
-  const deleteChat = (chatId: string) => {
-    const isDeletingCurrent = chatId === currentChatId;
-    const updated = chatHistories.filter((c) => c.id !== chatId);
-    setChatHistories(updated);
-    localStorage.setItem('allChatHistories', JSON.stringify(updated));
-    if (isDeletingCurrent) {
-      if (updated.length > 0) {
-        loadChat(updated[updated.length - 1].id);
-      } else {
-        startNewChat();
-      }
-    }
-  };
-
-  const clearAllHistory = () => {
-    localStorage.removeItem('allChatHistories');
-    setChatHistories([]);
-    setMessages([]);
-    setCurrentChatId(null);
-    setIsSidebarOpen(false);
-  };
-  
-  const handleLogout = () => {
-    localStorage.removeItem('isLoggedIn');
-    router.push('/login');
-  };
-
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      if (imagePreviewUrl.current) {
-        URL.revokeObjectURL(imagePreviewUrl.current);
-      }
-      imagePreviewUrl.current = URL.createObjectURL(file);
-      setImage(file);
-    }
-  };
-
-  const handleImageDelete = () => {
-    if (imagePreviewUrl.current) {
-      URL.revokeObjectURL(imagePreviewUrl.current);
-      imagePreviewUrl.current = null;
-    }
-    setImage(null);
-  };
-
-  const sendMessage = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (isLoading || isCooldown || extendedCooldown || (!input.trim() && !image)) {
-        return;
-    }
-
-    const userMsg: Message = {
-      role: 'user',
-      text: input.trim() ? input.trim() : undefined,
-      id: `m-${Date.now()}`,
-      time: Date.now(),
-    };
-
-    if (image) {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        userMsg.image = reader.result as string;
-        pushUserMessageAndSend(userMsg);
-      };
-      reader.readAsDataURL(image);
+    if (existingChatIndex !== -1) {
+      const updatedHistory = [...chatHistory];
+      updatedHistory[existingChatIndex] = { ...updatedHistory[existingChatIndex], messages, title: chatTitle };
+      setChatHistory(updatedHistory);
     } else {
-      pushUserMessageAndSend(userMsg);
+      const newSession: ChatSession = {
+        id: currentChatId,
+        title: chatTitle,
+        messages,
+      };
+      setChatHistory([newSession, ...chatHistory]);
     }
   };
 
-  const pushUserMessageAndSend = async (userMsg: Message) => {
-    setMessages((prev) => [...prev, userMsg]);
+  const newChat = (isInitialLoad = false) => {
+    if (!isInitialLoad) {
+      saveCurrentChat();
+    }
+    const newId = `chat-${Date.now()}`;
+    setMessages([]);
+    setCurrentChatId(newId);
     setInput('');
-    if (imagePreviewUrl.current) {
-      handleImageDelete();
-    }
-    
-    setCommandCount(prev => {
-        const newCount = prev + 1;
-        if (newCount >= 7) {
-            setExtendedCooldown(true);
-            setTimeout(() => setExtendedCooldown(false), 10000);
-            return 0;
-        }
-        return newCount;
-    });
-
-    setIsCooldown(true);
-    setTimeout(() => setIsCooldown(false), 5000);
-
-    await sendToServer(userMsg);
+    setImage(null);
+    setIsHistoryOpen(false);
+    setPromptCount(0);
+    setCooldownTime(0);
+    setLongCooldownTime(0);
   };
 
-  const sendToServer = async (message: Message) => {
+  const loadChat = (chat: ChatSession) => {
+    saveCurrentChat();
+    setMessages(chat.messages);
+    setCurrentChatId(chat.id);
+    setIsHistoryOpen(false);
+    setInput('');
+    setImage(null);
+    setPromptCount(0);
+    setCooldownTime(0);
+    setLongCooldownTime(0);
+  };
+
+  const deleteChat = (id: string) => {
+    const updatedHistory = chatHistory.filter(chat => chat.id !== id);
+    setChatHistory(updatedHistory);
+    if (id === currentChatId) {
+      newChat();
+    }
+  };
+
+  const sendMessage = async (e: FormEvent) => {
+    e.preventDefault();
+    if (input.trim() === '' && !image) return;
+    if (cooldownTime > 0 || longCooldownTime > 0) return;
+
+    const newUserMessage: Message = { role: 'user', text: input, image: image || undefined };
+    setMessages(prev => [...prev, newUserMessage]);
+    setInput('');
+    setImage(null);
     setIsLoading(true);
-    setAiTyping(true);
+    setPromptCount(prev => prev + 1);
+
+    setCooldownTime(5);
+
+    if ((promptCount + 1) % 10 === 0) {
+      setLongCooldownTime(60);
+      setPromptCount(0);
+    }
+
     try {
-      const body = {
-        message: message.text || '',
-        image: message.image || null,
-        chatId: currentChatId,
-      };
-
-      const res = await fetch('/api/chat', {
+      const response = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: input, image }),
       });
 
-      if (!res.ok) throw new Error('Network error');
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
 
-      const data = await res.json();
-      const aiMsg: Message = {
-        role: 'ai',
-        text: data.text ?? 'Maaf, tidak ada respon.',
-        id: `m-${Date.now()}-ai`,
-        time: Date.now(),
-      };
-
-      await new Promise((r) => setTimeout(r, 300));
-      setMessages((prev) => {
-        const updatedMessages = [...prev, aiMsg];
-        if (currentChatId) {
-            saveChatHistory(updatedMessages, currentChatId);
-        }
-        return updatedMessages;
-      });
-    } catch (err) {
-      console.error(err);
-      setMessages((prev) => [
-        ...prev,
-        { role: 'ai', text: '⚠️ Maaf server sedang sibuk, mohon coba beberapa menit lagi.', id: `m-${Date.now()}-err`, time: Date.now() },
-      ]);
+      const data = await response.json();
+      const botMessage: Message = { role: 'model', text: data.text };
+      setMessages(prev => [...prev, botMessage]);
+    } catch (error) {
+      console.error('Error sending message:', error);
+      const botErrorMessage: Message = { role: 'model', text: 'Maaf, terjadi kesalahan. Silakan coba lagi.' };
+      setMessages(prev => [...prev, botErrorMessage]);
     } finally {
       setIsLoading(false);
-      setAiTyping(false);
     }
   };
 
-  const toggleSidebar = () => {
-    if (isSidebarOpen) {
-      setSidebarClosing(true);
-      setTimeout(() => {
-        setIsSidebarOpen(false);
-        setSidebarClosing(false);
-      }, 300);
-    } else {
-      setIsSidebarOpen(true);
-      setSidebarClosing(false);
+  useEffect(() => {
+    if (cooldownTime > 0) {
+      const timer = setTimeout(() => setCooldownTime(cooldownTime - 1), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [cooldownTime]);
+
+  useEffect(() => {
+    if (longCooldownTime > 0) {
+      const timer = setTimeout(() => setLongCooldownTime(longCooldownTime - 1), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [longCooldownTime]);
+
+  const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setImage(reader.result as string);
+      };
+      reader.readAsDataURL(file);
     }
   };
 
-  const fmtTime = (ts?: number) => {
-    if (!ts) return '';
-    const d = new Date(ts);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
+    setInput(e.target.value);
   };
 
+  const handleImageButtonClick = () => {
+    imageInputRef.current?.click();
+  };
 
-  /* ... (semua JSX rendering sama seperti sebelumnya) ... */
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  const isButtonDisabled = isLoading || cooldownTime > 0 || longCooldownTime > 0;
+  const buttonText = isLoading ? 'Mengirim...' : (cooldownTime > 0 ? `Tunggu ${cooldownTime}s` : 'Kirim');
+  const longCooldownMessage = longCooldownTime > 0 ? `Silakan tunggu 1 menit. Sisa waktu: ${longCooldownTime} detik` : '';
+
   return (
-    <div className={styles.container}>
-      {isSidebarOpen && <div className={styles.overlay} onClick={toggleSidebar} />}
-
-      <button
-        className={styles.menuButton}
-        onClick={toggleSidebar}
-        aria-label="Toggle menu"
-      >
-        ☰
-      </button>
-
-      <aside
-        className={`${styles.sidebar} ${
-          isSidebarOpen ? styles.sidebarOpen : sidebarClosing ? styles.sidebarClosing : ''
-        }`}
-        aria-hidden={!isSidebarOpen}
-      >
-        <div className={styles.sidebarHeader}>
-          <h1 className={styles.title}>💬 Amigo AI</h1>
-          <button className={styles.newChatButton} onClick={startNewChat}>
-            ➕ Obrolan Baru
-          </button>
-        </div>
-
-        <div className={styles.historyList}>
-          {chatHistories.length === 0 && (
-            <p className={styles.emptyHistory}>Belum ada riwayat.</p>
-          )}
-
-          {chatHistories.map((chat) => (
-            <div
-              key={chat.id}
-              className={`${styles.historyItem} ${
-                currentChatId === chat.id ? styles.activeHistoryItem : ''
-              }`}
-            >
-              <button
-                className={styles.historyItemText}
-                onClick={() => loadChat(chat.id)}
-              >
-                {chat.title}
-              </button>
-              <button
-                className={styles.deleteHistoryButton}
-                onClick={() => deleteChat(chat.id)}
-                title="Hapus"
-              >
-                ✕
-              </button>
+    <div className={styles.main}>
+      {showGuide && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalContent}>
+            <button className={styles.closeModalButton} onClick={() => setShowGuide(false)}>×</button>
+            <div className={styles.modalHeader}>
+              <h2>Panduan Penggunaan StoicAI</h2>
             </div>
+            <div className={styles.modalBody}>
+              <p>Selamat datang di **StoicAI**, asisten AI yang dirancang khusus untuk membantu Anda memahami dan menerapkan filosofi Stoa.</p>
+              
+              <h3>Fitur Utama:</h3>
+              <ul>
+                <li>
+                  **Riwayat Obrolan**: Semua percakapan Anda akan disimpan secara otomatis. Anda dapat melihat, memuat ulang, atau menghapus sesi obrolan lama melalui panel Riwayat Obrolan di sisi kiri (desktop) atau tombol menu (mobile).
+                </li>
+                <li>
+                  **Analisis Gambar**: Anda bisa mengunggah gambar dengan mengklik ikon kamera. AI akan menganalisis gambar dan mengaitkannya dengan topik filsafat Stoa.
+                </li>
+                <li>
+                  **Sistem Cooldown**: Untuk menjaga performa, terdapat batasan penggunaan. Anda dapat mengirim prompt setiap 5 detik. Setelah 10 prompt, akan ada jeda 1 menit.
+                </li>
+              </ul>
+
+              <h3>Tips Berinteraksi:</h3>
+              <p>Ajukan pertanyaan seputar ajaran Stoa untuk mendapatkan jawaban yang paling relevan. Contoh:</p>
+              <ul>
+                <li>"Bagaimana cara menerapkan dikotomi kendali dalam pekerjaan?"</li>
+                <li>"Jelaskan ajaran Marcus Aurelius tentang kematian."</li>
+                <li>"Apa yang dimaksud dengan kebajikan dalam Stoa?"</li>
+              </ul>
+              <p>Ingat, StoicAI berfokus pada filsafat Stoa. Pertanyaan di luar topik mungkin tidak akan mendapatkan jawaban yang Anda harapkan.</p>
+            </div>
+          </div>
+        </div>
+      )}
+      
+      <div className={`${styles.historySidebar} ${isHistoryOpen ? styles.open : ''}`}>
+        <button className={styles.closeHistoryButton} onClick={() => setIsHistoryOpen(false)}>×</button>
+        <div className={styles.historyHeader}>
+          <h2>Riwayat Obrolan</h2>
+          <button className={styles.newChatButton} onClick={() => newChat()}>+ Obrolan Baru</button>
+        </div>
+        <ul className={styles.historyList}>
+          {chatHistory.map(chat => (
+            <li key={chat.id} className={`${styles.historyItem} ${chat.id === currentChatId ? styles.active : ''}`}>
+              <span onClick={() => loadChat(chat)}>{chat.title}</span>
+              <button className={styles.deleteChatButton} onClick={() => deleteChat(chat.id)}>🗑️</button>
+            </li>
           ))}
+        </ul>
+      </div>
+      <div className={styles.hamburgerButton} onClick={() => setIsHistoryOpen(!isHistoryOpen)}>
+        ☰
+      </div>
+      <div className={styles.chatbotContainer}>
+        <div className={styles.chatbotHeader}>
+          <h1 className={styles.title}>StoicAI</h1>
+          <p className={styles.description}>Asisten AI untuk membantu Anda memahami dan menerapkan filosofi Stoicisme.</p>
+          <button className={styles.guideButton} onClick={() => setShowGuide(true)}>Panduan Pengguna</button>
         </div>
         
-        <div className={styles.sidebarFooter}>
-            <button className={styles.clearAllButton} onClick={clearAllHistory}>
-                🗑 Hapus Semua Riwayat
-            </button>
-            <button className={styles.logoutButton} onClick={handleLogout}>
-                Keluar
-            </button>
-        </div>
-      </aside>
-
-      <main className={styles.mainContent}>
-        <div className={styles.chatWindow} ref={chatWindowRef}>
-          {messages.length === 0 && (
-            <div className={styles.emptyMessage}>Mulai percakapan Anda...</div>
-          )}
-
-          {messages.map((msg, idx) => (
-            <div
-              className={`${styles.message} ${
-                msg.role === 'user' ? styles.userMessage : styles.aiMessage
-              }`}
-              key={msg.id ?? `${msg.role}-${idx}-${msg.time ?? idx}`}
-            >
-              {msg.text && <p className={styles.messageText}>{msg.text}</p>}
-              {msg.image && (
-                <img src={msg.image} alt="uploaded" className={styles.chatImage} />
-              )}
-              {msg.time && (
-                <div className={styles.msgMeta}>
-                  <span className={styles.msgTime}>{fmtTime(msg.time)}</span>
-                </div>
-              )}
-            </div>
-          ))}
-
-          {aiTyping && (
-            <div className={`${styles.message} ${styles.aiMessage}`}>
-              <div className={styles.typingDots}>
-                <span />
-                <span />
-                <span />
+        <div className={styles.messages}>
+          {messages.map((msg, index) => (
+            <div key={index} className={`${styles.message} ${msg.role === 'user' ? styles.userMessageContainer : ''}`}>
+              <div className={styles.avatar}>
+                {msg.role === 'user' ? 'U' : 'S'}
+              </div>
+              <div className={msg.role === 'user' ? styles.userMessage : styles.botMessage}>
+                {msg.text && <p>{msg.text}</p>}
+                {msg.image && <img src={msg.image} alt="User upload" className={styles.uploadedImage} />}
               </div>
             </div>
-          )}
-
-          {isLoading && !aiTyping && (
-            <div className={`${styles.message} ${styles.aiMessage}`}>
-              <p>Sedang memproses...</p>
-            </div>
-          )}
+          ))}
+          {isLoading && <div className={styles.botMessage}>...</div>}
+          <div ref={messagesEndRef} />
         </div>
-
-        {image && imagePreviewUrl.current && (
+        <form className={styles.inputForm} onSubmit={sendMessage}>
+          <input
+            type="file"
+            ref={imageInputRef}
+            style={{ display: 'none' }}
+            onChange={handleImageChange}
+            accept="image/*"
+          />
+          <button
+            type="button"
+            className={styles.imageButton}
+            onClick={handleImageButtonClick}
+            disabled={isButtonDisabled}
+          >
+            📸
+          </button>
+          <input
+            type="text"
+            className={styles.input}
+            placeholder="Tanyakan tentang filosofi Stoicisme..."
+            value={input}
+            onChange={handleChange}
+            disabled={isButtonDisabled}
+          />
+          <button type="submit" className={styles.button} disabled={isButtonDisabled}>
+            {buttonText}
+          </button>
+        </form>
+        {image && (
           <div className={styles.imagePreview}>
-            <img src={imagePreviewUrl.current} alt="preview" className={styles.chatImage} />
-            <button className={styles.deleteImageButton} onClick={handleImageDelete}>
-              ✕
-            </button>
+            <img src={image} alt="Preview" />
+            <button onClick={() => setImage(null)} className={styles.removeImageButton}>x</button>
           </div>
         )}
-
-        <form className={styles.inputContainer} onSubmit={sendMessage}>
-          <div className={styles.inputGroup}>
-            <input
-              className={styles.input}
-              type="text"
-              placeholder={extendedCooldown ? 'Tunggu 10 detik...' : isCooldown ? 'Tunggu sebentar...' : 'Tulis pesan Anda...'}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  sendMessage();
-                }
-              }}
-              aria-label="Pesan"
-              disabled={isLoading || isCooldown || extendedCooldown}
-            />
-
-            <button
-              className={styles.button}
-              type="submit"
-              disabled={isLoading || isCooldown || extendedCooldown || (!input.trim() && !image)}
-            >
-              {isLoading ? '⏳' : isCooldown || extendedCooldown ? '⏳' : 'Kirim'}
-            </button>
-          </div>
-
-          <input
-            id="file-input"
-            className={styles.fileInput}
-            type="file"
-            accept="image/*"
-            onChange={handleImageChange}
-            disabled={isLoading || isCooldown || extendedCooldown}
-          />
-          <label htmlFor="file-input" className={styles.fileInputLabel}>
-            <span className={styles.fileInputLabelText}>Unggah Gambar</span>
-            <span className={styles.fileInputIcon}>🖼️</span>
-          </label>
-        </form>
-      </main>
+        {longCooldownMessage && (
+          <p className={styles.longCooldownMessage}>{longCooldownMessage}</p>
+        )}
+      </div>
     </div>
   );
-}
+};
+
+export default Home;

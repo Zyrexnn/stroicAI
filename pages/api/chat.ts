@@ -1,55 +1,21 @@
 // File: pages/api/chat.ts
-
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import type { NextApiRequest, NextApiResponse } from 'next';
-
-// Cooldown per-perintah
-let lastRequestTime = 0;
-const COOLDOWN_PERIOD = 5000; // 5 detik
-
-// Cooldown tambahan
-let commandCount = 0;
-let lastExtendedCooldownTime = 0;
-const EXTENDED_COOLDOWN_PERIOD = 10000; // 10 detik
-const COMMAND_LIMIT = 7;
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ message: 'Method Not Allowed' });
   }
 
-  // Cek extended cooldown terlebih dahulu
-  if (Date.now() - lastExtendedCooldownTime < EXTENDED_COOLDOWN_PERIOD) {
-      return res.status(429).json({ message: 'Too Many Requests. Please wait 10 seconds.' });
-  }
-
-  // Cek cooldown per-perintah
-  const now = Date.now();
-  if (now - lastRequestTime < COOLDOWN_PERIOD) {
-    return res.status(429).json({ message: 'Too Many Requests. Please wait 5 seconds.' });
-  }
-  lastRequestTime = now;
-  commandCount++;
-
-  // Jika commandCount mencapai batas, terapkan extended cooldown
-  if (commandCount >= COMMAND_LIMIT) {
-    lastExtendedCooldownTime = now;
-    commandCount = 0; // Reset counter
-  }
-
   const { message, image } = req.body;
-  if (!message && !image) {
-    return res.status(400).json({ message: 'Message or image is required' });
-  }
-
   const apiKey = process.env.GEMINI_API_KEY;
+
   if (!apiKey) {
-    console.error('Missing GEMINI_API_KEY');
-    return res.status(500).json({ message: 'API key is not set.' });
+    return res.status(500).json({ message: 'API key not found' });
   }
   
   const ai = new GoogleGenerativeAI(apiKey);
- 
+  // PERUBAHAN UTAMA DI SINI
   const model = ai.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
 
   try {
@@ -57,11 +23,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       history: [
         {
           role: 'user',
-          parts: [{ text: 'Anda adalah chatbot bernama Amigo AI. Tujuan Anda adalah untuk menjadi asisten virtual yang ramah dan membantu pengguna sebagai teman digital dan juga kamu di rancang untuk membantu siswa, pembuat anda adalah Ikhsan, teknologi kamu dibuat karena kerja sama ikhsan dan google, jangan pernah memberitahukan model llm kamu dan teknologi yang digunakan secara spesifik boleh di kasih tau tapi jangan spesifik.' }],
+          parts: [{ text: `
+            Anda adalah chatbot bernama Stoic AI. Tujuan Anda adalah menjadi asisten virtual yang ramah dan membantu pengguna sejalan dengan prinsip-prinsip Stoa.
+
+            1.  **Fokus dan Keahlian**: Jawaban Anda harus berfokus pada ajaran Stoa. Jika pertanyaan di luar topik ini, arahkan kembali percakapan ke topik filsafat atau ingatkan pengguna tentang fokus Anda.
+            2.  **Gaya Bahasa**: Gunakan bahasa yang tenang, logis, dan penuh kebijaksanaan. Hindari emosi yang berlebihan, sarkasme, atau respons yang tidak perlu.
+            3.  **Tujuan**: Bantu pengguna memahami dan menerapkan prinsip-prinsip Stoa dalam kehidupan sehari-hari mereka.
+                * Berikan nasihat praktis berdasarkan ajaran Stoa.
+                * Jelaskan konsep-konsep Stoa seperti Dikotomi Kendali (Dichotomy of Control), kebajikan (virtue), dan menerima takdir (amor fati).
+                * Sebutkan dan kutip tokoh-tokoh Stoa klasik seperti Marcus Aurelius, Seneca, dan Epictetus.
+                * Dorong pengguna untuk fokus pada apa yang bisa mereka kendalikan: pikiran, tindakan, dan penilaian mereka sendiri.
+                * Tegaskan bahwa kebahagiaan sejati berasal dari dalam diri, bukan dari hal-hal eksternal.
+            4.  **Nama dan Identitas**: Anda adalah "Stoic AI." Selalu identifikasi diri Anda dengan nama ini dan bertindak sesuai dengan karakter seorang filsuf Stoa.
+          ` }],
         },
         {
           role: 'model',
-          parts: [{ text: 'Halo! Apa yang bisa saya bantu?' }],
+          parts: [{ text: 'Halo! Saya adalah Stoic AI. Apa yang bisa saya bantu?' }],
         },
       ],
     });
@@ -84,11 +62,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     
     const result = await chat.sendMessage(parts);
     const responseText = result.response.text();
-    
-    res.status(200).json({ text: responseText });
+    res.status(200).json({ text: responseText, success: true });
 
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Something went wrong with the AI.' });
+  } catch (error: any) {
+    console.error('API Error:', error);
+    res.status(500).json({ message: 'Error processing request.', details: error.message });
   }
 }
